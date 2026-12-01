@@ -1,0 +1,699 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>三点曲线编辑器</title>
+<style>
+  :root {
+    color-scheme: light;
+    font: 15px/1.5 "Segoe UI", "Microsoft YaHei", sans-serif;
+    color: #213337;
+    background: #f2f6f5;
+    --muted: #51666a;
+    --border: #dce6e4;
+    --accent: #006b5e;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; }
+  button, input, textarea { font: inherit; }
+  button, a { -webkit-tap-highlight-color: transparent; }
+  button {
+    color: #254348;
+    background: white;
+    padding: 7px 12px;
+    border: 1px solid #cbdad7;
+    border-radius: 7px;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  button:hover { background: #eef7f4; }
+  button:disabled { opacity: .55; cursor: default; }
+  :focus-visible { outline: 2px solid #008576; outline-offset: 2px; }
+  header { background: #133b37; color: #fff; }
+  header > div, main { width: min(1280px, calc(100% - 64px)); margin: 0 auto; }
+  header > div { min-height: 68px; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+  h1 { margin: 0; font-size: 21px; }
+  header a { color: #d9efea; text-underline-offset: 4px; white-space: nowrap; }
+  main {
+    display: grid;
+    grid-template-columns: 308px minmax(0, 1fr);
+    grid-template-areas: "points graph" "points output";
+    align-items: start;
+    gap: 16px;
+    padding: 24px 0 32px;
+  }
+  .panel { min-width: 0; background: white; border: 1px solid var(--border); border-radius: 12px; }
+  .points { grid-area: points; padding: 16px; }
+  .graph { grid-area: graph; }
+  .result { grid-area: output; padding: 16px; }
+  .panel-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  h2 { font-size: 16px; margin: 0; }
+  .help, .domain { margin: 5px 0 0; font-size: 13px; color: var(--muted); }
+  fieldset { position: relative; margin: 12px 0 0; border: 1px solid var(--border); border-radius: 8px; padding: 10px 10px 11px; min-width: 0; }
+  legend { padding: 0 5px; font-weight: 600; }
+  .point-key { display: inline-block; width: 9px; height: 9px; margin-right: 6px; border-radius: 50%; background: var(--point); }
+  .slope-toggle { position: absolute; top: -24px; right: 10px; padding: 2px 7px; font-size: 12px; color: var(--muted); }
+  .slope-toggle::after { content: "▾"; margin-left: 5px; }
+  .slope-toggle[data-linked="true"] { color: var(--accent); background: #e6f5f0; border-color: #81b6ab; }
+  .slope-menu {
+    position: fixed;
+    z-index: 2;
+    min-width: 145px;
+    padding: 5px;
+    border: 1px solid #cbdad7;
+    border-radius: 8px;
+    background: white;
+    box-shadow: 0 6px 18px #123b3726;
+  }
+  .slope-menu button { display: block; width: 100%; border: 0; text-align: left; }
+  .slope-toggle, .slope-menu button { touch-action: manipulation; }
+  .slope-menu button:disabled { background: white; }
+  .fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  label { display: grid; gap: 4px; font-size: 13px; color: var(--muted); min-width: 0; }
+  input {
+    width: 100%;
+    min-width: 0;
+    padding: 5px 6px;
+    border: 1px solid #cbdad7;
+    border-radius: 5px;
+    color: #213337;
+    background: #fbfdfc;
+    font-variant-numeric: tabular-nums;
+  }
+  input[aria-invalid="true"] { border-color: #b54437; }
+  .error { color: #a63125; margin: 9px 0 0; font-size: 13px; }
+  .graph .panel-heading { padding: 13px 16px; border-bottom: 1px solid var(--border); }
+  canvas { display: block; width: 100%; height: clamp(345px, 48vh, 550px); touch-action: none; }
+  .result-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+  [aria-pressed="true"] { color: var(--accent); border-color: #81b6ab; background: #e6f5f0; }
+  .copy { color: white; background: var(--accent); border-color: var(--accent); }
+  .copy:hover { background: #005a50; }
+  textarea {
+    display: block;
+    width: 100%;
+    min-height: 12em;
+    resize: vertical;
+    margin-top: 10px;
+    padding: 11px 12px;
+    border: 1px solid #dbe7e3;
+    border-radius: 7px;
+    background: #f4f8f7;
+    color: #173d36;
+    font: 13px/1.55 Consolas, "Cascadia Code", monospace;
+  }
+  .output-footer { display: flex; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  #copy-status { color: var(--accent); }
+  @media (max-width: 830px) {
+    header > div, main { width: calc(100% - 32px); }
+    main { grid-template-columns: minmax(0, 1fr); grid-template-areas: "graph" "points" "output"; padding-top: 16px; }
+    #points { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+  }
+  @media (max-width: 550px) {
+    #points { grid-template-columns: minmax(0, 1fr); gap: 0; }
+    .result .panel-heading { align-items: flex-start; flex-direction: column; }
+    canvas { height: 330px; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>三点曲线编辑器</h1>
+    <a href="curve-calculator.html">公式画板</a>
+  </div>
+</header>
+<main>
+  <section class="panel points" aria-labelledby="points-heading">
+    <div class="panel-heading">
+      <h2 id="points-heading">控制点</h2>
+      <button type="button" id="reset">恢复默认</button>
+    </div>
+    <p id="drag-help" class="help">拖动圆点调整位置，拖动菱形调整斜率。右键点击控制点可合并或打断左右斜率。</p>
+    <div id="points"></div>
+    <p id="error" class="error" role="alert" hidden></p>
+  </section>
+  <section class="panel graph" aria-labelledby="graph-heading">
+    <div class="panel-heading">
+      <h2 id="graph-heading">拟合曲线</h2>
+      <button type="button" id="fit">适应视图</button>
+    </div>
+    <canvas id="plot" role="img" aria-label="带三个控制点和左右斜率手柄的函数曲线图" aria-describedby="drag-help"></canvas>
+  </section>
+  <section class="panel result" aria-labelledby="result-heading">
+    <div class="panel-heading">
+      <h2 id="result-heading">函数输出</h2>
+      <div class="result-actions" role="group" aria-label="输出格式">
+        <button type="button" data-format="javascript" aria-pressed="true">JavaScript</button>
+        <button type="button" data-format="formula" aria-pressed="false">数学表达式</button>
+        <button type="button" id="copy" class="copy">复制</button>
+      </div>
+    </div>
+    <textarea id="output" aria-label="生成的函数" readonly spellcheck="false"></textarea>
+    <div class="output-footer">
+      <p id="domain" class="domain"></p>
+      <p id="copy-status" class="domain" role="status"></p>
+    </div>
+  </section>
+</main>
+<div id="slope-menu" class="slope-menu" role="menu" aria-label="左右斜率" hidden>
+  <button type="button" id="merge-slopes" role="menuitem">合并斜率</button>
+  <button type="button" id="split-slopes" role="menuitem">打断左右斜率</button>
+</div>
+<template id="point-template">
+  <fieldset>
+    <legend><span class="point-key"></span><span class="point-name"></span></legend>
+    <button type="button" class="slope-toggle" aria-haspopup="menu" aria-expanded="false" aria-controls="slope-menu"></button>
+    <div class="fields">
+      <label>x <input type="number" step="any" data-key="x"></label>
+      <label>y <input type="number" step="any" data-key="y"></label>
+      <label>左斜率 <input type="number" step="any" data-key="leftSlope"></label>
+      <label>右斜率 <input type="number" step="any" data-key="rightSlope"></label>
+    </div>
+  </fieldset>
+</template>
+<script>
+  "use strict";
+
+  const defaults = [
+    { name: "起点", color: "#106f65", x: 0, y: 0, leftSlope: 0.15, rightSlope: 0.15 },
+    { name: "中点", color: "#4958a8", x: 4, y: 2.6, leftSlope: 1.05, rightSlope: 1.05 },
+    { name: "终点", color: "#a14d29", x: 10, y: 5.5, leftSlope: 0, rightSlope: 0 },
+  ];
+  const slopeSides = [
+    { key: "leftSlope", direction: -1 },
+    { key: "rightSlope", direction: 1 },
+  ];
+  const byId = id => document.getElementById(id);
+  const canvas = byId("plot");
+  const context = canvas.getContext("2d");
+  const output = byId("output");
+  const slopeMenu = byId("slope-menu");
+  const mergeSlopes = byId("merge-slopes");
+  const splitSlopes = byId("split-slopes");
+  const formatButtons = [...document.querySelectorAll("[data-format]")];
+  const linkedSlopes = defaults.map(() => false);
+  const slopeButtons = [];
+  const fields = defaults.map((point, index) => {
+    const card = byId("point-template").content.cloneNode(true);
+    card.querySelector("fieldset").style.setProperty("--point", point.color);
+    card.querySelector(".point-name").textContent = point.name;
+    const button = card.querySelector(".slope-toggle");
+    slopeButtons.push(button);
+    button.addEventListener("click", () => {
+      if (slopeMenuIndex === index) {
+        closeSlopeMenu(true);
+      } else {
+        const rect = button.getBoundingClientRect();
+        openSlopeMenu(index, rect.left, rect.bottom + 4);
+      }
+    });
+    const inputs = [...card.querySelectorAll("input")];
+    for (const input of inputs) {
+      const label = input.parentElement.textContent.trim();
+      input.setAttribute("aria-label", point.name + " " + label);
+      input.addEventListener("input", () => {
+        syncSlope(index, input.dataset.key);
+        updateCurve(true);
+      });
+    }
+    byId("points").append(card);
+    return Object.fromEntries(inputs.map(input => [input.dataset.key, input]));
+  });
+  const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
+  let curve;
+  let view;
+  let geometry;
+  let drag;
+  let format = "javascript";
+  let slopeMenuIndex = null;
+
+  function updateSlopeButton(index) {
+    const button = slopeButtons[index];
+    const linked = linkedSlopes[index];
+    button.dataset.linked = String(linked);
+    button.textContent = linked ? "已合并" : "左右独立";
+    button.setAttribute("aria-label", defaults[index].name + "斜率菜单，" + button.textContent);
+  }
+
+  function syncSlope(index, key) {
+    if (!linkedSlopes[index]) return;
+    const { leftSlope, rightSlope } = fields[index];
+    if (key === "leftSlope") rightSlope.value = leftSlope.value;
+    if (key === "rightSlope") leftSlope.value = rightSlope.value;
+  }
+
+  function openSlopeMenu(index, x, y) {
+    closeSlopeMenu();
+    slopeMenuIndex = index;
+    slopeButtons[index].setAttribute("aria-expanded", "true");
+    mergeSlopes.disabled = linkedSlopes[index];
+    splitSlopes.disabled = !linkedSlopes[index];
+    slopeMenu.setAttribute("aria-label", defaults[index].name + "左右斜率");
+    slopeMenu.hidden = false;
+    const { width, height } = slopeMenu.getBoundingClientRect();
+    slopeMenu.style.left = clamp(x, 6, window.innerWidth - width - 6) + "px";
+    slopeMenu.style.top = clamp(y, 6, window.innerHeight - height - 6) + "px";
+    (linkedSlopes[index] ? splitSlopes : mergeSlopes).focus({ preventScroll: true });
+  }
+
+  function closeSlopeMenu(restoreFocus = false) {
+    if (slopeMenuIndex === null) return;
+    const button = slopeButtons[slopeMenuIndex];
+    slopeMenuIndex = null;
+    slopeMenu.hidden = true;
+    button.setAttribute("aria-expanded", "false");
+    if (restoreFocus) button.focus({ preventScroll: true });
+  }
+
+  function setSlopeLink(linked) {
+    const index = slopeMenuIndex;
+    if (index === null) return;
+    linkedSlopes[index] = linked;
+    if (linked) {
+      const { leftSlope, rightSlope } = fields[index];
+      const left = leftSlope.valueAsNumber;
+      const right = rightSlope.valueAsNumber;
+      let common = left;
+      if (!Number.isFinite(left)) common = right;
+      else if (Number.isFinite(right) && left !== right) common = left / 2 + right / 2;
+      if (Number.isFinite(common)) {
+        leftSlope.value = common;
+        syncSlope(index, "leftSlope");
+      }
+      updateCurve(false);
+    }
+    updateSlopeButton(index);
+    closeSlopeMenu(true);
+  }
+
+  function fitSegment(start, end) {
+    const width = end.x - start.x;
+    const rise = end.y - start.y;
+    const startTangent = width * start.rightSlope;
+    const endTangent = width * end.leftSlope;
+    return {
+      start, end, width,
+      // Add a cubic correction to the straight line between the two points.
+      a: startTangent - rise,
+      b: rise - endTangent,
+      controls: [start.y + startTangent / 3, end.y - endTangent / 3],
+    };
+  }
+
+  function extensionValue(point, slope, x) {
+    return slope === 0 ? point.y : point.y + (x - point.x) * slope;
+  }
+
+  function fitView(points, segments) {
+    const [start, , end] = points;
+    const xPad = (end.x - start.x) * 0.18;
+    const xMin = start.x - xPad;
+    const xMax = end.x + xPad;
+    const heights = [
+      ...points.map(point => point.y),
+      ...segments.flatMap(segment => segment.controls),
+      extensionValue(start, start.leftSlope, xMin),
+      extensionValue(end, end.rightSlope, xMax),
+    ];
+    const yMin = Math.min(...heights);
+    const yMax = Math.max(...heights);
+    const yPad = yMin === yMax ? Math.max(1, Math.abs(yMin)) * 0.2 : (yMax - yMin) * 0.14;
+    return { xMin, xMax, yMin: yMin - yPad, yMax: yMax + yPad };
+  }
+
+  function updateCurve(refit) {
+    const invalid = new Set();
+    const points = fields.map((row, index) => {
+      const point = { ...defaults[index] };
+      for (const [key, input] of Object.entries(row)) {
+        point[key] = input.valueAsNumber;
+        if (!Number.isFinite(point[key])) invalid.add(input);
+      }
+      return point;
+    });
+    let error = "";
+    curve = null;
+    if (invalid.size) {
+      error = "请为三个点输入有效的坐标和斜率。";
+    } else if (!(points[0].x < points[1].x && points[1].x < points[2].x)) {
+      for (const row of fields) invalid.add(row.x);
+      error = "横坐标必须满足 起点 x < 中点 x < 终点 x。";
+    } else {
+      const segments = [fitSegment(points[0], points[1]), fitSegment(points[1], points[2])];
+      const nextView = fitView(points, segments);
+      const numbers = [
+        ...segments.flatMap(segment => [segment.width, segment.a, segment.b, ...segment.controls]),
+        ...Object.values(nextView),
+        nextView.xMax - nextView.xMin, nextView.yMax - nextView.yMin,
+      ];
+      if (numbers.every(Number.isFinite)) {
+        curve = { points, segments, fittedView: nextView };
+        if (refit || !view) view = nextView;
+      } else {
+        error = "坐标或斜率超出可计算范围，请缩小数值。";
+      }
+    }
+    for (const row of fields) {
+      for (const input of Object.values(row)) {
+        input.setAttribute("aria-invalid", String(invalid.has(input)));
+      }
+    }
+    byId("error").textContent = error;
+    byId("error").hidden = !error;
+    byId("fit").disabled = !curve;
+    renderOutput();
+    draw();
+  }
+
+  const literal = value => value < 0 ? `(${value})` : String(value);
+
+  function extensionExpression(point, slope) {
+    if (slope === 0) return literal(point.y);
+    return `${literal(point.y)} + (x - ${literal(point.x)}) * ${literal(slope)}`;
+  }
+
+  function javascript({ points: [start, middle, end], segments }) {
+    const calls = segments.map(({ start, end, width, a, b }) =>
+      `segment(x, ${start.x}, ${width}, ${start.y}, ${end.y}, ${a}, ${b})`);
+    return [
+      "function f(x) {",
+      "  if (!Number.isFinite(x)) return NaN;",
+      `  if (x < ${start.x}) return ${extensionExpression(start, start.leftSlope)};`,
+      `  if (x > ${end.x}) return ${extensionExpression(end, end.rightSlope)};`,
+      "  function segment(x, x0, width, y0, y1, a, b) {",
+      "    const t = (x - x0) / width;",
+      "    const u = 1 - t;",
+      "    return u * y0 + t * y1 + t * u * (u * a + t * b);",
+      "  }",
+      `  return x < ${middle.x}`,
+      `    ? ${calls[0]}`,
+      `    : ${calls[1]};`,
+      "}",
+    ].join("\n");
+  }
+
+  function expression({ points: [start, middle, end], segments }) {
+    const pieces = segments.map(({ start, end, width, a, b }) => {
+      const t = `((x - ${literal(start.x)}) / ${width})`;
+      const u = `(1 - ${t})`;
+      return `${u} * ${literal(start.y)} + ${t} * ${literal(end.y)} + ${t} * ${u} * (${u} * ${literal(a)} + ${t} * ${literal(b)})`;
+    });
+    return `f(x) = x < ${literal(start.x)} ? ${extensionExpression(start, start.leftSlope)} : (x < ${literal(middle.x)} ? ${pieces[0]} : (x <= ${literal(end.x)} ? ${pieces[1]} : ${extensionExpression(end, end.rightSlope)}))`;
+  }
+
+  function renderOutput() {
+    output.value = curve ? (format === "javascript" ? javascript(curve) : expression(curve)) : "";
+    byId("domain").textContent = curve ? `插值区间 [${curve.points[0].x}, ${curve.points[2].x}] · 定义域 ℝ` : "";
+    byId("copy").disabled = !curve;
+    byId("copy-status").textContent = "";
+  }
+
+  function tickValues(min, max, count) {
+    const ideal = (max - min) / count;
+    const base = 10 ** Math.floor(Math.log10(ideal));
+    const step = [1, 2, 5, 10].find(factor => factor * base >= ideal) * base;
+    if (!(step > 0) || !Number.isFinite(step)) return [];
+    const first = Math.ceil(min / step) * step;
+    return Array.from({ length: count + 1 }, (_, index) => first + index * step)
+      .filter((value, index, values) => value >= min && value <= max && value !== values[index - 1]);
+  }
+
+  function draw() {
+    const { width, height } = canvas.getBoundingClientRect();
+    if (width < 100 || height < 100 || !view) return;
+    const scale = window.devicePixelRatio || 1;
+    if (canvas.width !== Math.round(width * scale) || canvas.height !== Math.round(height * scale)) {
+      canvas.width = Math.round(width * scale);
+      canvas.height = Math.round(height * scale);
+    }
+    context.setTransform(scale, 0, 0, scale, 0, 0);
+    context.clearRect(0, 0, width, height);
+    const left = width < 500 ? 40 : 54;
+    const top = 19;
+    const right = width - 19;
+    const bottom = height - 31;
+    const xSpan = view.xMax - view.xMin;
+    const ySpan = view.yMax - view.yMin;
+    const xAt = x => left + (x - view.xMin) / xSpan * (right - left);
+    const yAt = y => bottom - (y - view.yMin) / ySpan * (bottom - top);
+    context.fillStyle = "#f8fbfa";
+    context.fillRect(left, top, right - left, bottom - top);
+    context.strokeStyle = "#dce7e4";
+    context.strokeRect(left, top, right - left, bottom - top);
+    context.font = "11px 'Segoe UI', sans-serif";
+    context.fillStyle = "#526a6a";
+    context.textAlign = "center";
+    context.textBaseline = "top";
+    const tickLabel = value => String(Number(value.toPrecision(width < 500 ? 4 : 6)));
+    for (const x of tickValues(view.xMin, view.xMax, Math.max(3, Math.floor(width / 95)))) {
+      const px = xAt(x);
+      drawLine(px, top, px, bottom, x === 0 ? "#a2b7b3" : "#e1ebe8");
+      context.fillText(tickLabel(x), px, bottom + 7, 54);
+    }
+    context.textAlign = "right";
+    context.textBaseline = "middle";
+    for (const y of tickValues(view.yMin, view.yMax, Math.floor(height / 56))) {
+      const py = yAt(y);
+      drawLine(left, py, right, py, y === 0 ? "#a2b7b3" : "#e1ebe8");
+      context.fillText(tickLabel(y), left - 7, py, left - 9);
+    }
+    context.fillText("x", right + 1, bottom + 22);
+    context.fillText("y", left - 9, top - 7);
+    geometry = {
+      left, right, top, bottom,
+      xUnits: xSpan / (right - left), yUnits: ySpan / (bottom - top),
+      handles: [],
+    };
+    if (!curve) return;
+
+    context.save();
+    context.beginPath();
+    context.rect(left, top, right - left, bottom - top);
+    context.clip();
+    const [start, , end] = curve.points;
+    context.lineWidth = 2;
+    context.setLineDash([5, 4]);
+    drawLine(xAt(start.x), yAt(start.y), left, yAt(extensionValue(start, start.leftSlope, view.xMin)), "#46817a");
+    drawLine(xAt(end.x), yAt(end.y), right, yAt(extensionValue(end, end.rightSlope, view.xMax)), "#46817a");
+    context.setLineDash([]);
+    context.beginPath();
+    context.moveTo(xAt(start.x), yAt(start.y));
+    for (const { start: from, end: to, controls } of curve.segments) {
+      const x0 = xAt(from.x);
+      const x1 = xAt(to.x);
+      const third = (x1 - x0) / 3;
+      context.bezierCurveTo(x0 + third, yAt(controls[0]), x1 - third, yAt(controls[1]), x1, yAt(to.y));
+    }
+    context.lineWidth = 3;
+    context.strokeStyle = "#00796a";
+    context.stroke();
+    context.restore();
+
+    geometry.handles = curve.points.map(point => {
+      const x = xAt(point.x);
+      const y = yAt(point.y);
+      const slopes = slopeSides.map(({ key, direction }) => {
+        const angle = Math.atan2(-point[key] * geometry.xUnits, geometry.yUnits);
+        const dx = Math.cos(angle) * direction;
+        const dy = Math.sin(angle) * direction;
+        const xRoom = dx < 0 ? x - 8 : width - 8 - x;
+        const yRoom = dy < 0 ? y - 8 : height - 8 - y;
+        const length = Math.min(direction < 0 ? 34 : 48, xRoom / Math.abs(dx), yRoom / Math.abs(dy));
+        return { key, direction, x: x + dx * length, y: y + dy * length };
+      });
+      return { x, y, slopes };
+    });
+    for (const [index, handle] of geometry.handles.entries()) {
+      drawHandle(handle, curve.points[index].color);
+    }
+  }
+
+  function drawLine(x, y, endX, endY, color) {
+    context.beginPath();
+    context.moveTo(x, y);
+    context.lineTo(endX, endY);
+    context.strokeStyle = color;
+    context.stroke();
+  }
+
+  function drawHandle({ x, y, slopes }, color) {
+    context.lineWidth = 1.5;
+    for (const { x: hx, y: hy } of slopes) {
+      context.setLineDash([4, 3]);
+      drawLine(x, y, hx, hy, color);
+      context.setLineDash([]);
+      context.beginPath();
+      context.moveTo(hx, hy - 6);
+      context.lineTo(hx + 6, hy);
+      context.lineTo(hx, hy + 6);
+      context.lineTo(hx - 6, hy);
+      context.closePath();
+      context.fillStyle = "white";
+      context.fill();
+      context.strokeStyle = color;
+      context.stroke();
+    }
+    context.fillStyle = color;
+    context.beginPath();
+    context.arc(x, y, 6, 0, 2 * Math.PI);
+    context.fill();
+    context.strokeStyle = "white";
+    context.stroke();
+    context.lineWidth = 1;
+  }
+
+  function pointerPosition(event) {
+    const rect = canvas.getBoundingClientRect();
+    return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+  }
+
+  function hitTest(pointer) {
+    let closest = null;
+    let distance = 14;
+    for (const [index, { x, y, slopes }] of (geometry?.handles ?? []).entries()) {
+      for (const target of [{ kind: "point", x, y }, ...slopes.map(slope => ({ kind: "slope", ...slope }))]) {
+        const delta = Math.hypot(pointer.x - target.x, pointer.y - target.y);
+        if (delta < distance) {
+          distance = delta;
+          closest = { ...target, index };
+        }
+      }
+    }
+    return closest;
+  }
+
+  function snap(value, unitsPerPixel) {
+    const decimals = -Math.floor(Math.log10(unitsPerPixel));
+    if (!Number.isFinite(decimals) || decimals > 14 || decimals < -14) return value;
+    if (decimals >= 0) return Number(value.toFixed(decimals));
+    const step = 10 ** -decimals;
+    return Math.round(value / step) * step;
+  }
+
+  canvas.addEventListener("pointerdown", event => {
+    if (!curve || drag || event.button !== 0) return;
+    const position = pointerPosition(event);
+    const hit = hitTest(position);
+    if (!hit) return;
+    const { index } = hit;
+    const current = curve.points[index].x;
+    const previous = curve.points[index - 1]?.x;
+    const next = curve.points[index + 1]?.x;
+    const gap = geometry.xUnits * 2;
+    drag = {
+      ...hit, pointerId: event.pointerId, offsetX: position.x - hit.x, offsetY: position.y - hit.y,
+      anchor: geometry.handles[index],
+      xMin: previous === undefined ? view.xMin : previous + Math.min(gap, (current - previous) / 2),
+      xMax: next === undefined ? view.xMax : next - Math.min(gap, (next - current) / 2),
+    };
+    // Adjacent representable numbers may have no representable value between them.
+    if (drag.xMin === previous) drag.xMin = current;
+    if (drag.xMax === next) drag.xMax = current;
+    canvas.setPointerCapture(event.pointerId);
+    canvas.style.cursor = "grabbing";
+  });
+
+  canvas.addEventListener("pointermove", event => {
+    const position = pointerPosition(event);
+    if (!drag) {
+      canvas.style.cursor = hitTest(position) ? "grab" : "";
+      return;
+    }
+    if (drag.pointerId !== event.pointerId) return;
+    const x = position.x - drag.offsetX;
+    const y = position.y - drag.offsetY;
+    const { left, right, top, bottom, xUnits, yUnits } = geometry;
+    const row = fields[drag.index];
+    if (drag.kind === "point") {
+      const nextX = view.xMin + (clamp(x, left, right) - left) * xUnits;
+      const nextY = view.yMin + (bottom - clamp(y, top, bottom)) * yUnits;
+      row.x.value = clamp(snap(nextX, xUnits), drag.xMin, drag.xMax);
+      row.y.value = clamp(snap(nextY, yUnits), view.yMin, view.yMax);
+    } else {
+      const anchor = drag.anchor;
+      const run = drag.direction * Math.max(1, (x - anchor.x) * drag.direction);
+      const slope = (anchor.y - y) / run * (yUnits / xUnits);
+      if (Number.isFinite(slope)) {
+        row[drag.key].value = Number(slope.toPrecision(6));
+        syncSlope(drag.index, drag.key);
+      }
+    }
+    updateCurve(false);
+  });
+
+  function endDrag(event) {
+    if (drag?.pointerId !== event.pointerId) return;
+    drag = null;
+    canvas.style.cursor = hitTest(pointerPosition(event)) ? "grab" : "";
+  }
+
+  for (const event of ["pointerup", "pointercancel", "lostpointercapture"]) {
+    canvas.addEventListener(event, endDrag);
+  }
+
+  canvas.addEventListener("contextmenu", event => {
+    if (drag) return;
+    const hit = hitTest(pointerPosition(event));
+    if (!hit) return;
+    event.preventDefault();
+    openSlopeMenu(hit.index, event.clientX, event.clientY);
+  });
+  mergeSlopes.addEventListener("click", () => setSlopeLink(true));
+  splitSlopes.addEventListener("click", () => setSlopeLink(false));
+  slopeMenu.addEventListener("keydown", event => {
+    if (event.key === "Escape" || event.key === "Tab") {
+      if (event.key === "Escape") event.preventDefault();
+      closeSlopeMenu(true);
+    } else if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
+      event.preventDefault();
+      (mergeSlopes.disabled ? splitSlopes : mergeSlopes).focus({ preventScroll: true });
+    }
+  });
+  document.addEventListener("pointerdown", event => {
+    if (!slopeMenu.contains(event.target) && !slopeButtons.includes(event.target)) closeSlopeMenu();
+  });
+  window.addEventListener("resize", () => closeSlopeMenu());
+  window.addEventListener("scroll", () => closeSlopeMenu(), { passive: true });
+
+  function reset() {
+    closeSlopeMenu();
+    linkedSlopes.fill(false);
+    fields.forEach((row, index) => {
+      for (const [key, input] of Object.entries(row)) input.value = defaults[index][key];
+      updateSlopeButton(index);
+    });
+    updateCurve(true);
+  }
+
+  byId("reset").addEventListener("click", reset);
+  byId("fit").addEventListener("click", () => {
+    if (!curve) return;
+    view = curve.fittedView;
+    draw();
+  });
+  for (const button of formatButtons) {
+    button.addEventListener("click", () => {
+      format = button.dataset.format;
+      for (const item of formatButtons) item.setAttribute("aria-pressed", String(item === button));
+      renderOutput();
+    });
+  }
+  byId("copy").addEventListener("click", async () => {
+    const status = byId("copy-status");
+    try {
+      await navigator.clipboard.writeText(output.value);
+      status.textContent = "已复制";
+    } catch {
+      output.focus();
+      output.select();
+      let copied = false;
+      try { copied = document.execCommand("copy"); } catch {}
+      status.textContent = copied ? "已复制" : "内容已选中，可手动复制";
+    }
+  });
+  new ResizeObserver(draw).observe(canvas);
+  reset();
+</script>
+</body>
+</html>

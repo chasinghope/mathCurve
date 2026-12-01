@@ -1,0 +1,18 @@
+# Node.js dependencies and npm logs
+node_modules/
+npm-debug.log*
+
+# Playwright artifacts
+/playwright-report/
+/test-results/
+
+# Local environment settings
+.env
+.env.*
+!.env.example
+!.env.*.example
+
+# OS metadata
+.DS_Store
+Thumbs.db
+Desktop.ini
